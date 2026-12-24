@@ -27,6 +27,10 @@ Requires CMake and a C++17 compiler (Clang, GCC or MSVC).
 ```
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+
+For Windows:
+cmake -B build
+cmake --build build --config Release
 ```
 
 Build in **Release** mode: the debug build is many times slower.
