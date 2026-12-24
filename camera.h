@@ -4,6 +4,12 @@
 #include "hittable.h"
 #include "material.h"
 
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <vector>
+
 class camera {
   public:
     double aspect_ratio = 1.0;
@@ -19,21 +25,54 @@ class camera {
     double defocus_angle = 0;
     double focus_dist = 10;
 
+    int threads = 0; // render threads; 0 = one per hardware thread
+
     void render(const hittable& world) {
         initialize();
 
-        std::cout << "P3\n" << image_width << ' ' << image_height << "\n255\n";
+        // each pixel is written by exactly one thread into its own slot, so no locking is needed.
+        std::vector<color> framebuffer(size_t(image_width) * image_height);
 
-        for (int j = 0; j < image_height; j++) {
-            std::clog << "\rScanlines remaining: " << (image_height - j) << ' ' << std::flush;
-            for (int i = 0; i < image_width; i++) {
-                color pixel_color(0,0,0);
-                for (int sample = 0; sample < samples_per_pixel; sample++) {
-                    ray r = get_ray(i, j);
-                    pixel_color += ray_color(r, max_depth, world);
+        std::atomic<int> next_row{0};       // next scanline nobody has claimed yet
+        std::atomic<int> rows_done{0};      // for the progress display
+        std::mutex log_mutex;               // keeps progress lines from interleaving
+
+        auto worker = [&]() {
+            // threads take rows one at a time, so a thread stuck on a slow row (glass,
+            // lots of bounces) doesn't hold up the others.
+            for (int j = next_row++; j < image_height; j = next_row++) {
+                seed_random(static_cast<unsigned int>(j));
+                for (int i = 0; i < image_width; i++) {
+                    color pixel_color(0,0,0);
+                    for (int sample = 0; sample < samples_per_pixel; sample++) {
+                        ray r = get_ray(i, j);
+                        pixel_color += ray_color(r, max_depth, world);
+                    }
+                    framebuffer[size_t(j) * image_width + i] = pixel_samples_scale * pixel_color;
                 }
-                write_color(std::cout, pixel_samples_scale * pixel_color);
+
+                int remaining = image_height - (++rows_done);
+                std::lock_guard<std::mutex> lock(log_mutex);
+                std::clog << "\rScanlines remaining: " << remaining << ' ' << std::flush;
             }
+        };
+
+        int thread_count = (threads > 0) ? threads : int(std::thread::hardware_concurrency());
+        thread_count = std::max(1, std::min(thread_count, image_height));
+        std::clog << "Rendering with " << thread_count << " threads\n";
+
+        std::vector<std::thread> pool;
+        for (int t = 0; t < thread_count; t++) {
+            pool.emplace_back(worker);
+        }
+        for (auto& th : pool) {
+            th.join();  // join also makes every framebuffer write visible to this thread
+        }
+
+        // write the image only after all threads finished, in normal scanline order.
+        std::cout << "P3\n" << image_width << ' ' << image_height << "\n255\n";
+        for (const auto& pixel_color : framebuffer) {
+            write_color(std::cout, pixel_color);
         }
 
         std::clog << "\rDone.                 \n";
