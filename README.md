@@ -37,12 +37,12 @@ The program prints the image to standard output, so redirect it into a file.
 
 **macOS / Linux**
 ```
-./build/raytracer > image.ppm
+./build/raytracing > image.ppm
 ```
 
 **Windows** (use Command Prompt, or `cmd /c` from PowerShell, since PowerShell's `>` can corrupt the file)
 ```
-cmd /c "build\raytracer.exe > image.ppm"
+cmd /c "build\Release\raytracing.exe > image.ppm"
 ```
 
 Progress is printed to standard error, so it still shows in the terminal.
